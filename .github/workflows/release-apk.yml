@@ -1,0 +1,59 @@
+name: Build and release APK
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build APK
+        env:
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_SIGNING_KEY" ] && [ -n "$ANDROID_SIGNING_PASSWORD" ]; then
+            echo "$ANDROID_SIGNING_KEY" | base64 --decode > "$RUNNER_TEMP/private-launcher-release.p12"
+            chmod 600 "$RUNNER_TEMP/private-launcher-release.p12"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/private-launcher-release.p12"
+            export ANDROID_KEY_ALIAS=private-launcher
+            gradle --no-daemon assembleRelease
+            echo "APK_PATH=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+          else
+            gradle --no-daemon assembleDebug
+            echo "APK_PATH=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v1.0.${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" "$APK_PATH" \
+            --title "Private Launcher $tag" \
+            --notes "Automated APK build from commit ${GITHUB_SHA}."
