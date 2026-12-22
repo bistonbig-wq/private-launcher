@@ -24,3 +24,5 @@ cat private-launcher-signing-password.txt | gh secret set ANDROID_SIGNING_PASSWO
 After installing, choose **Private Launcher** as the Home app. On first launch, set a PIN of at least six digits. Open Calculator, enter the PIN, and tap `=` to access the private app list.
 
 Open **Settings** and tap **Check for updates** to check the latest GitHub Release. If a newer version is available, the app downloads `private-launcher.apk` and opens Android's package installer. Android may ask you to allow installs from this app.
+
+The home screen shows a live clock, an app-icon grid, wallpaper color presets or a selected gallery image, plus controls for dimming, icon size, columns and labels.

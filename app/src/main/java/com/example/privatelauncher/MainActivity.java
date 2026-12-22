@@ -4,36 +4,77 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
+import android.graphics.Color;
 import android.graphics.Insets;
-import android.os.Bundle;
+import android.graphics.PorterDuff;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.security.GeneralSecurityException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
-import java.security.GeneralSecurityException;
 
 public class MainActivity extends Activity {
     private static final String HIDDEN_APPS = "hidden_apps";
     private static final String APP_PREFERENCES = "launcher";
-    private final android.os.Handler handler = new android.os.Handler();
+    private static final int REQUEST_WALLPAPER = 7;
+
+    private static final int[] PRESET_COLORS = {
+            0xFF0F2027, 0xFF1A1A2E, 0xFF232526, 0xFF3A1C71,
+            0xFF134E5E, 0xFF41295A, 0xFF000000, 0xFFF5F5F5
+    };
+    private static final String[] PRESET_NAMES = {
+            "Ocean", "Midnight", "Charcoal", "Purple",
+            "Teal", "Plum", "Black", "White"
+    };
+
+    private final Handler handler = new Handler();
+    private final Runnable clockTick = new Runnable() {
+        @Override
+        public void run() {
+            updateClock();
+            handler.postDelayed(this, 30_000);
+        }
+    };
+
+    private android.content.SharedPreferences preferences;
+    private ImageView background;
+    private GridView appGrid;
+    private TextView clock;
+    private TextView date;
+    private List<ResolveInfo> apps = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        preferences = getSharedPreferences("ui", MODE_PRIVATE);
         if (PinStore.hasPin(this)) {
             showHome();
         } else {
@@ -44,9 +85,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (PinStore.hasPin(this)) {
+        if (preferences != null && PinStore.hasPin(this)) {
             showHome();
         }
+        handler.removeCallbacks(clockTick);
+        handler.post(clockTick);
+    }
+
+    @Override
+    protected void onPause() {
+        handler.removeCallbacks(clockTick);
+        super.onPause();
     }
 
     private void showPinSetup() {
@@ -109,49 +158,92 @@ public class MainActivity extends Activity {
     }
 
     private void showHome() {
-        LinearLayout page = column();
-        TextView title = new TextView(this);
-        title.setText("Private Launcher");
-        title.setTextSize(24);
-        title.setPadding(16, 20, 16, 8);
-        page.addView(title);
+        FrameLayout root = new FrameLayout(this);
+        background = new ImageView(this);
+        background.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        root.addView(background, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        Button calculator = new Button(this);
-        calculator.setText("Calculator");
-        calculator.setOnClickListener(view ->
-                startActivity(new Intent(this, CalculatorActivity.class)));
-        page.addView(calculator);
+        LinearLayout content = column();
+        content.setPadding(dp(24), dp(44), dp(24), dp(20));
+        root.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        Button settings = new Button(this);
-        settings.setText("Settings");
-        settings.setOnClickListener(view ->
-                startActivity(new Intent(this, SettingsActivity.class)));
-        page.addView(settings);
+        clock = new TextView(this);
+        clock.setTextSize(42);
+        clock.setGravity(Gravity.CENTER);
+        content.addView(clock);
 
-        TextView appsTitle = new TextView(this);
-        appsTitle.setText("Apps");
-        appsTitle.setTextSize(18);
-        appsTitle.setPadding(16, 8, 16, 4);
-        page.addView(appsTitle);
+        date = new TextView(this);
+        date.setGravity(Gravity.CENTER);
+        date.setTextSize(15);
+        content.addView(date);
 
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout apps = column();
-        Set<String> hidden = getHiddenApps(this);
-        for (ResolveInfo app : launcherApps(this)) {
-            String packageName = app.activityInfo.packageName;
-            if (hidden.contains(packageName)) {
-                continue;
-            }
-            Button open = new Button(this);
-            open.setText(app.loadLabel(getPackageManager()));
-            open.setOnClickListener(view -> launchApp(packageName));
-            apps.addView(open);
-        }
-        scroll.addView(apps);
-        page.addView(scroll, new LinearLayout.LayoutParams(
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER);
+        actions.setPadding(0, dp(18), 0, dp(12));
+        actions.addView(actionButton("Settings", view -> showSettings()), weightedButtonParams());
+        actions.addView(actionButton("Wallpaper", view -> pickWallpaper()), weightedButtonParams());
+        actions.addView(actionButton("Calculator", view ->
+                startActivity(new Intent(this, CalculatorActivity.class))), weightedButtonParams());
+        content.addView(actions);
+
+        appGrid = new GridView(this);
+        appGrid.setSelector(android.R.color.transparent);
+        appGrid.setVerticalSpacing(dp(4));
+        appGrid.setHorizontalSpacing(dp(4));
+        appGrid.setOnItemClickListener((parent, view, position, id) ->
+                launchApp(apps.get(position).activityInfo.packageName));
+        content.addView(appGrid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        applySystemBarInsets(page);
-        setContentView(page);
+
+        root.setOnLongClickListener(view -> {
+            showSettings();
+            return true;
+        });
+        applySystemBarInsets(content);
+        setContentView(root);
+        loadApps();
+        applyAppearance();
+    }
+
+    private LinearLayout.LayoutParams weightedButtonParams() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        params.setMargins(dp(3), 0, dp(3), 0);
+        return params;
+    }
+
+    private Button actionButton(String text, View.OnClickListener listener) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setTextSize(12);
+        button.setAllCaps(false);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(0x99000000);
+        shape.setCornerRadius(dp(28));
+        button.setBackground(shape);
+        button.setTextColor(Color.WHITE);
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private void loadApps() {
+        Set<String> hidden = getHiddenApps(this);
+        Intent query = new Intent(Intent.ACTION_MAIN);
+        query.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> available = getPackageManager().queryIntentActivities(query, 0);
+        apps = new ArrayList<>();
+        for (ResolveInfo app : available) {
+            String packageName = app.activityInfo.packageName;
+            if (!packageName.equals(getPackageName()) && !hidden.contains(packageName)) {
+                apps.add(app);
+            }
+        }
+        Collections.sort(apps, (left, right) -> left.loadLabel(getPackageManager()).toString()
+                .compareToIgnoreCase(right.loadLabel(getPackageManager()).toString()));
+        appGrid.setNumColumns(clamp(preferences.getInt("cols", 4), 3, 5));
+        appGrid.setAdapter(new AppAdapter());
     }
 
     private void launchApp(String packageName) {
@@ -163,15 +255,203 @@ public class MainActivity extends Activity {
         }
     }
 
-    static List<ResolveInfo> launcherApps(Activity activity) {
-        Intent query = new Intent(Intent.ACTION_MAIN);
-        query.addCategory(Intent.CATEGORY_LAUNCHER);
-        List<ResolveInfo> apps = new ArrayList<>(
-                activity.getPackageManager().queryIntentActivities(query, 0));
-        apps.removeIf(app -> app.activityInfo.packageName.equals(activity.getPackageName()));
-        Collections.sort(apps, (left, right) -> left.loadLabel(activity.getPackageManager())
-                .toString().compareToIgnoreCase(right.loadLabel(activity.getPackageManager()).toString()));
-        return apps;
+    private void updateClock() {
+        if (clock == null || date == null) {
+            return;
+        }
+        Date now = new Date();
+        clock.setText(new SimpleDateFormat("h:mm", Locale.US).format(now));
+        date.setText(new SimpleDateFormat("EEEE, MMM d", Locale.US).format(now));
+    }
+
+    private void applyAppearance() {
+        if (background == null || clock == null || date == null || appGrid == null) {
+            return;
+        }
+        int color = preferences.getInt("color", PRESET_COLORS[1]);
+        String wallpaper = preferences.getString("wall", null);
+        if (wallpaper != null) {
+            try {
+                background.setImageURI(Uri.parse(wallpaper));
+                if (background.getDrawable() == null) {
+                    throw new IllegalStateException("Wallpaper image could not be loaded");
+                }
+            } catch (RuntimeException error) {
+                preferences.edit().remove("wall").apply();
+                background.setImageDrawable(null);
+                background.setBackgroundColor(color);
+            }
+        } else {
+            GradientDrawable gradient = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR, new int[]{color, Color.BLACK});
+            background.setImageDrawable(gradient);
+        }
+        int dim = clamp(preferences.getInt("dim", 70), 0, 180);
+        background.setColorFilter(Color.argb(dim, 0, 0, 0), PorterDuff.Mode.SRC_OVER);
+
+        int textColor = preferences.getBoolean("darkText", false) ? Color.BLACK : Color.WHITE;
+        clock.setTextColor(textColor);
+        date.setTextColor(textColor);
+        updateClock();
+        appGrid.setNumColumns(clamp(preferences.getInt("cols", 4), 3, 5));
+        if (appGrid.getAdapter() != null) {
+            ((BaseAdapter) appGrid.getAdapter()).notifyDataSetChanged();
+        }
+    }
+
+    private void pickWallpaper() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.setType("image/*");
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(picker, REQUEST_WALLPAPER);
+        } catch (android.content.ActivityNotFoundException error) {
+            Toast.makeText(this, "No image picker is available", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_WALLPAPER && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                preferences.edit().putString("wall", uri.toString()).apply();
+                applyAppearance();
+            } catch (SecurityException error) {
+                Toast.makeText(this, "Could not keep access to that image", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void showSettings() {
+        LinearLayout options = column();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(options);
+
+        options.addView(sectionLabel("Wallpaper color"));
+        for (int i = 0; i < PRESET_COLORS.length; i++) {
+            final int color = PRESET_COLORS[i];
+            Button preset = new Button(this);
+            preset.setText(PRESET_NAMES[i]);
+            preset.setOnClickListener(view -> {
+                preferences.edit().remove("wall").putInt("color", color).apply();
+                applyAppearance();
+            });
+            options.addView(preset);
+        }
+
+        Button gallery = new Button(this);
+        gallery.setText("Choose from gallery…");
+        gallery.setOnClickListener(view -> pickWallpaper());
+        options.addView(gallery);
+
+        options.addView(sectionLabel("Dim wallpaper"));
+        options.addView(seekBar(180, preferences.getInt("dim", 70), progress -> {
+            preferences.edit().putInt("dim", progress).apply();
+            applyAppearance();
+        }));
+
+        options.addView(sectionLabel("Icon size"));
+        options.addView(seekBar(96, preferences.getInt("icon", 72) - 48, progress -> {
+            preferences.edit().putInt("icon", progress + 48).apply();
+            if (appGrid.getAdapter() != null) {
+                ((BaseAdapter) appGrid.getAdapter()).notifyDataSetChanged();
+            }
+        }));
+
+        options.addView(sectionLabel("Columns (3-5)"));
+        options.addView(seekBar(2, clamp(preferences.getInt("cols", 4), 3, 5) - 3, progress -> {
+            preferences.edit().putInt("cols", progress + 3).apply();
+            appGrid.setNumColumns(progress + 3);
+        }));
+
+        CheckBox labels = new CheckBox(this);
+        labels.setText("Show app names");
+        labels.setChecked(preferences.getBoolean("labels", true));
+        labels.setOnCheckedChangeListener((view, checked) -> {
+            preferences.edit().putBoolean("labels", checked).apply();
+            if (appGrid.getAdapter() != null) {
+                ((BaseAdapter) appGrid.getAdapter()).notifyDataSetChanged();
+            }
+        });
+        options.addView(labels);
+
+        CheckBox darkText = new CheckBox(this);
+        darkText.setText("Dark text");
+        darkText.setChecked(preferences.getBoolean("darkText", false));
+        darkText.setOnCheckedChangeListener((view, checked) -> {
+            preferences.edit().putBoolean("darkText", checked).apply();
+            applyAppearance();
+        });
+        options.addView(darkText);
+
+        Button privateApps = new Button(this);
+        privateApps.setText("Private apps (PIN)");
+        privateApps.setOnClickListener(view ->
+                startActivity(new Intent(this, CalculatorActivity.class)));
+        options.addView(privateApps);
+
+        Button updates = new Button(this);
+        updates.setText("Check for updates");
+        updates.setOnClickListener(view -> startActivity(new Intent(this, SettingsActivity.class)));
+        options.addView(updates);
+
+        Button systemSettings = new Button(this);
+        systemSettings.setText("Android Settings");
+        systemSettings.setOnClickListener(view -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (android.content.ActivityNotFoundException error) {
+                Toast.makeText(this, "Android Settings could not be opened", Toast.LENGTH_LONG).show();
+            }
+        });
+        options.addView(systemSettings);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Launcher Settings")
+                .setView(scroll)
+                .setPositiveButton("Done", (dialog, which) -> applyAppearance())
+                .show();
+    }
+
+    private TextView sectionLabel(String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setPadding(0, dp(20), 0, dp(4));
+        label.setTextSize(16);
+        return label;
+    }
+
+    private SeekBar seekBar(int max, int value, ProgressListener listener) {
+        SeekBar seekBar = new SeekBar(this);
+        seekBar.setMax(max);
+        seekBar.setProgress(clamp(value, 0, max));
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                listener.onProgressChanged(progress);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        return seekBar;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     static Set<String> getHiddenApps(Activity activity) {
@@ -188,6 +468,17 @@ public class MainActivity extends Activity {
         }
         activity.getSharedPreferences(APP_PREFERENCES, MODE_PRIVATE)
                 .edit().putStringSet(HIDDEN_APPS, apps).apply();
+    }
+
+    static List<ResolveInfo> launcherApps(Activity activity) {
+        Intent query = new Intent(Intent.ACTION_MAIN);
+        query.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> apps = new ArrayList<>(
+                activity.getPackageManager().queryIntentActivities(query, 0));
+        apps.removeIf(app -> app.activityInfo.packageName.equals(activity.getPackageName()));
+        Collections.sort(apps, (left, right) -> left.loadLabel(activity.getPackageManager())
+                .toString().compareToIgnoreCase(right.loadLabel(activity.getPackageManager()).toString()));
+        return apps;
     }
 
     static void applySystemBarInsets(View view) {
@@ -209,5 +500,53 @@ public class MainActivity extends Activity {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         return layout;
+    }
+
+    private interface ProgressListener {
+        void onProgressChanged(int progress);
+    }
+
+    private final class AppAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return apps.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return apps.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View recycled, ViewGroup parent) {
+            LinearLayout cell = column();
+            cell.setGravity(Gravity.CENTER);
+            cell.setPadding(dp(8), dp(14), dp(8), dp(14));
+
+            ResolveInfo app = apps.get(position);
+            ImageView icon = new ImageView(MainActivity.this);
+            int iconSize = dp(clamp(preferences.getInt("icon", 72), 48, 144));
+            icon.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
+            icon.setImageDrawable(app.loadIcon(getPackageManager()));
+            cell.addView(icon);
+
+            if (preferences.getBoolean("labels", true)) {
+                TextView label = new TextView(MainActivity.this);
+                label.setText(app.loadLabel(getPackageManager()));
+                label.setGravity(Gravity.CENTER);
+                label.setTextSize(12);
+                label.setMaxLines(1);
+                label.setTextColor(preferences.getBoolean("darkText", false)
+                        ? Color.BLACK : Color.WHITE);
+                label.setShadowLayer(dp(6), 0, dp(2), Color.BLACK);
+                cell.addView(label);
+            }
+            return cell;
+        }
     }
 }
