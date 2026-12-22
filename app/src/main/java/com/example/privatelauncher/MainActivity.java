@@ -259,7 +259,7 @@ public class MainActivity extends Activity {
                 showAppLockPinDialog(false);
                 return;
             }
-            showAppUnlockDialog(packageName, launch);
+            showAccessDenied(packageName, launch);
             return;
         }
         startActivity(launch);
@@ -270,9 +270,126 @@ public class MainActivity extends Activity {
                 .getStringSet(LOCKED_APPS, Collections.emptySet()));
     }
 
-    private void showAppUnlockDialog(String packageName, Intent launch) {
-        showAppLockVerificationDialog("Unlock " + getAppLabel(packageName),
-                () -> startActivity(launch));
+    private void showAccessDenied(String packageName, Intent launch) {
+        LinearLayout page = column();
+        page.setGravity(Gravity.CENTER);
+        page.setPadding(dp(28), dp(32), dp(28), dp(28));
+        page.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFDCEBFA, Color.WHITE, 0xFFCFE3F7}));
+
+        TextView lockIcon = new TextView(this);
+        lockIcon.setText("🔒");
+        lockIcon.setTextSize(68);
+        lockIcon.setGravity(Gravity.CENTER);
+        page.addView(lockIcon);
+
+        TextView title = new TextView(this);
+        title.setText("Access Denied");
+        title.setTextSize(30);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setTextColor(0xFF0A1931);
+        title.setGravity(Gravity.CENTER);
+        page.addView(title);
+
+        TextView message = new TextView(this);
+        message.setText(getAppLabel(packageName) + " is protected by an app-lock PIN.");
+        message.setTextSize(16);
+        message.setTextColor(0xFF334155);
+        message.setGravity(Gravity.CENTER);
+        message.setPadding(0, dp(12), 0, dp(24));
+        page.addView(message);
+
+        EditText pinInput = pinField("App-lock PIN");
+        pinInput.setVisibility(View.GONE);
+        page.addView(pinInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button unlock = new Button(this);
+        unlock.setText("Unlock");
+        unlock.setVisibility(View.GONE);
+        page.addView(unlock);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER);
+        Button request = new Button(this);
+        request.setText("Request Access");
+        request.setAllCaps(false);
+        request.setTextColor(Color.WHITE);
+        request.setBackground(tintedButton(0xFF1565D8));
+        Button back = new Button(this);
+        back.setText("Go Back");
+        back.setAllCaps(false);
+        back.setTextColor(0xFF0A1931);
+        GradientDrawable backBackground = tintedButton(Color.WHITE);
+        backBackground.setStroke(dp(1), 0xFFB6C6D9);
+        back.setBackground(backBackground);
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        actionParams.setMargins(dp(4), dp(18), dp(4), 0);
+        actions.addView(request, actionParams);
+        actions.addView(back, actionParams);
+        page.addView(actions);
+
+        request.setOnClickListener(view -> {
+            request.setVisibility(View.GONE);
+            pinInput.setVisibility(View.VISIBLE);
+            unlock.setVisibility(View.VISIBLE);
+            pinInput.requestFocus();
+            android.view.inputmethod.InputMethodManager keyboard =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+            if (keyboard != null) {
+                keyboard.showSoftInput(pinInput,
+                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+        unlock.setOnClickListener(view -> verifyAccessRequest(packageName, launch, pinInput, unlock));
+        back.setOnClickListener(view -> showHome());
+
+        setContentView(page);
+    }
+
+    private void verifyAccessRequest(String packageName, Intent launch, EditText pinInput, Button unlock) {
+        char[] pin = pinInput.getText().toString().toCharArray();
+        unlock.setEnabled(false);
+        new Thread(() -> {
+            boolean valid;
+            try {
+                valid = PinStore.verifyAppLockPin(this, pin);
+            } catch (GeneralSecurityException error) {
+                handler.post(() -> {
+                    if (!isFinishing()) {
+                        unlock.setEnabled(true);
+                        Toast.makeText(this, "Could not verify the app-lock PIN",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+                return;
+            } finally {
+                java.util.Arrays.fill(pin, '\0');
+            }
+
+            handler.post(() -> {
+                if (isFinishing()) {
+                    return;
+                }
+                if (valid && getLockedApps().contains(packageName)) {
+                    startActivity(launch);
+                } else {
+                    unlock.setEnabled(true);
+                    pinInput.setError(valid ? "This app is no longer locked" : "Incorrect PIN");
+                    pinInput.setText("");
+                }
+            });
+        }).start();
+    }
+
+    private GradientDrawable tintedButton(int color) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(color);
+        background.setCornerRadius(dp(24));
+        return background;
     }
 
     private void showAppLockVerificationDialog(String title, Runnable onUnlock) {
