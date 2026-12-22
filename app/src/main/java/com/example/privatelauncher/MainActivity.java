@@ -122,6 +122,12 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, CalculatorActivity.class)));
         page.addView(calculator);
 
+        Button settings = new Button(this);
+        settings.setText("Settings");
+        settings.setOnClickListener(view ->
+                startActivity(new Intent(this, SettingsActivity.class)));
+        page.addView(settings);
+
         TextView appsTitle = new TextView(this);
         appsTitle.setText("Apps");
         appsTitle.setTextSize(18);

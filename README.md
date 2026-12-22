@@ -12,8 +12,15 @@ gradle assembleDebug
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. To update an existing installation manually, build and sign every update with the same signing key. Keep release signing keys private; a debug APK is for testing, not distribution.
 
-Every push to `main` builds an APK and publishes it as a GitHub Release. Release version codes increase with each workflow run. Download the latest APK from the repository's **Releases** page.
+Every push to `main` builds a release APK, signs it with the same PKCS#12 release key, names it `private-launcher.apk`, and publishes it as a GitHub Release. The app version is `1.0.4`; release tags also include the workflow run number so repeated pushes do not overwrite a tag. Download the latest APK from the repository's **Releases** page.
 
-For stable signatures across releases, add the repository Actions secrets `ANDROID_SIGNING_KEY` (base64-encoded PKCS#12 keystore) and `ANDROID_SIGNING_PASSWORD`. The keystore must use the alias `private-launcher`; keep it backed up securely because all updates need the same key. If those secrets are absent, the workflow publishes a debug-signed APK instead; debug signing keys can change between runs, so that fallback is for fresh installs and testing, not reliable in-place updates.
+The workflow requires the repository Actions secrets `ANDROID_SIGNING_KEY` (base64-encoded PKCS#12 keystore) and `ANDROID_SIGNING_PASSWORD`. The keystore must use the alias `private-launcher`; keep it backed up securely because all updates need the same key. Builds fail rather than publishing an APK with a different signing key if either secret is missing. From a trusted computer, add the secrets without putting their values in the repository:
+
+```sh
+base64 -w 0 private-launcher-release.p12 | gh secret set ANDROID_SIGNING_KEY --repo bistonbig-wq/private-launcher
+cat private-launcher-signing-password.txt | gh secret set ANDROID_SIGNING_PASSWORD --repo bistonbig-wq/private-launcher
+```
 
 After installing, choose **Private Launcher** as the Home app. On first launch, set a PIN of at least six digits. Open Calculator, enter the PIN, and tap `=` to access the private app list.
+
+Open **Settings** and tap **Check for updates** to check the latest GitHub Release. If a newer version is available, the app downloads `private-launcher.apk` and opens Android's package installer. Android may ask you to allow installs from this app.
