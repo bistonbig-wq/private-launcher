@@ -44,6 +44,8 @@ import java.util.Set;
 public class MainActivity extends Activity {
     private static final String HIDDEN_APPS = "hidden_apps";
     private static final String APP_PREFERENCES = "launcher";
+    private static final String APP_LOCK_PREFERENCES = "app_lock";
+    private static final String LOCKED_APPS = "locked_apps";
     private static final int REQUEST_WALLPAPER = 7;
 
     private static final int[] PRESET_COLORS = {
@@ -248,11 +250,208 @@ public class MainActivity extends Activity {
 
     private void launchApp(String packageName) {
         Intent launch = getPackageManager().getLaunchIntentForPackage(packageName);
-        if (launch != null) {
-            startActivity(launch);
-        } else {
+        if (launch == null) {
             Toast.makeText(this, "This app cannot be launched", Toast.LENGTH_SHORT).show();
+            return;
         }
+        if (getLockedApps().contains(packageName)) {
+            if (!PinStore.hasAppLockPin(this)) {
+                showAppLockPinDialog(false);
+                return;
+            }
+            showAppUnlockDialog(packageName, launch);
+            return;
+        }
+        startActivity(launch);
+    }
+
+    private Set<String> getLockedApps() {
+        return new HashSet<>(getSharedPreferences(APP_LOCK_PREFERENCES, MODE_PRIVATE)
+                .getStringSet(LOCKED_APPS, Collections.emptySet()));
+    }
+
+    private void showAppUnlockDialog(String packageName, Intent launch) {
+        showAppLockVerificationDialog("Unlock " + getAppLabel(packageName),
+                () -> startActivity(launch));
+    }
+
+    private void showAppLockVerificationDialog(String title, Runnable onUnlock) {
+        EditText pinInput = pinField("App-lock PIN");
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(pinInput)
+                .setPositiveButton("Unlock", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    char[] pin = pinInput.getText().toString().toCharArray();
+                    Button open = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                    open.setEnabled(false);
+                    new Thread(() -> {
+                        boolean valid = false;
+                        try {
+                            valid = PinStore.verifyAppLockPin(this, pin);
+                        } catch (GeneralSecurityException error) {
+                            handler.post(() -> {
+                                if (dialog.isShowing()) {
+                                    open.setEnabled(true);
+                                    Toast.makeText(this, "Could not verify the app-lock PIN",
+                                            Toast.LENGTH_LONG).show();
+                                }
+                            });
+                            return;
+                        } finally {
+                            java.util.Arrays.fill(pin, '\0');
+                        }
+                        boolean matches = valid;
+                        handler.post(() -> {
+                            if (!dialog.isShowing()) {
+                                return;
+                            }
+                            if (matches) {
+                                dialog.dismiss();
+                                onUnlock.run();
+                            } else {
+                                open.setEnabled(true);
+                                pinInput.setError("Incorrect PIN");
+                                pinInput.setText("");
+                            }
+                        });
+                    }).start();
+                }));
+        dialog.show();
+    }
+
+    private String getAppLabel(String packageName) {
+        for (ResolveInfo app : apps) {
+            if (app.activityInfo.packageName.equals(packageName)) {
+                return app.loadLabel(getPackageManager()).toString();
+            }
+        }
+        return packageName;
+    }
+
+    private void chooseLockedApps() {
+        if (!PinStore.hasAppLockPin(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Set an app-lock PIN first")
+                    .setMessage("Create an app-lock PIN before choosing which apps to lock.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Set PIN", (dialog, which) -> showAppLockPinDialog(false))
+                    .show();
+            return;
+        }
+
+        showAppLockVerificationDialog("Unlock app-lock settings", this::showLockedAppsChooser);
+    }
+
+    private void showLockedAppsChooser() {
+        String[] labels = new String[apps.size()];
+        boolean[] checked = new boolean[apps.size()];
+        Set<String> locked = getLockedApps();
+        for (int i = 0; i < apps.size(); i++) {
+            ResolveInfo app = apps.get(i);
+            labels[i] = app.loadLabel(getPackageManager()).toString();
+            checked[i] = locked.contains(app.activityInfo.packageName);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Apps requiring a PIN")
+                .setMultiChoiceItems(labels, checked, (dialog, index, isChecked) ->
+                        checked[index] = isChecked)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    Set<String> selected = new HashSet<>();
+                    for (int i = 0; i < apps.size(); i++) {
+                        if (checked[i]) {
+                            selected.add(apps.get(i).activityInfo.packageName);
+                        }
+                    }
+                    getSharedPreferences(APP_LOCK_PREFERENCES, MODE_PRIVATE).edit()
+                            .putStringSet(LOCKED_APPS, selected).apply();
+                    Toast.makeText(this, "App locks saved", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showAppLockPinDialog(boolean changingExistingPin) {
+        LinearLayout fields = column();
+        EditText oldPin = null;
+        if (changingExistingPin) {
+            oldPin = pinField("Current app-lock PIN");
+            fields.addView(oldPin);
+        }
+        EditText newPin = pinField("New app-lock PIN (6+ digits)");
+        EditText confirmPin = pinField("Confirm new PIN");
+        fields.addView(newPin);
+        fields.addView(confirmPin);
+
+        EditText currentPinField = oldPin;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(changingExistingPin ? "Change app-lock PIN" : "Set app-lock PIN")
+                .setView(fields)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String value = newPin.getText().toString();
+                    if (!value.matches("\\d{6,}")) {
+                        newPin.setError("Use at least 6 digits");
+                        return;
+                    }
+                    if (!value.equals(confirmPin.getText().toString())) {
+                        confirmPin.setError("PINs do not match");
+                        return;
+                    }
+                    char[] newValue = value.toCharArray();
+                    char[] oldValue = currentPinField == null
+                            ? null : currentPinField.getText().toString().toCharArray();
+                    Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                    save.setEnabled(false);
+                    new Thread(() -> {
+                        boolean saved = false;
+                        boolean oldPinMatches = !changingExistingPin;
+                        Exception failure = null;
+                        try {
+                            if (changingExistingPin) {
+                                oldPinMatches = PinStore.verifyAppLockPin(this, oldValue);
+                            }
+                            if (oldPinMatches) {
+                                PinStore.setAppLockPin(this, newValue);
+                                saved = true;
+                            }
+                        } catch (GeneralSecurityException error) {
+                            failure = error;
+                        } finally {
+                            java.util.Arrays.fill(newValue, '\0');
+                            if (oldValue != null) {
+                                java.util.Arrays.fill(oldValue, '\0');
+                            }
+                        }
+                        boolean success = saved;
+                        boolean verified = oldPinMatches;
+                        Exception error = failure;
+                        handler.post(() -> {
+                            if (!dialog.isShowing()) {
+                                return;
+                            }
+                            if (success) {
+                                dialog.dismiss();
+                                Toast.makeText(this, "App-lock PIN saved", Toast.LENGTH_LONG).show();
+                            } else {
+                                save.setEnabled(true);
+                                if (error != null) {
+                                    Toast.makeText(this, "Could not save app-lock PIN",
+                                            Toast.LENGTH_LONG).show();
+                                } else if (!verified) {
+                                    currentPinField.setError("Incorrect current PIN");
+                                }
+                            }
+                        });
+                    }).start();
+                }));
+        dialog.show();
     }
 
     private void updateClock() {
@@ -389,6 +588,19 @@ public class MainActivity extends Activity {
             applyAppearance();
         });
         options.addView(darkText);
+
+        options.addView(sectionLabel("App lock"));
+        Button appLockPin = new Button(this);
+        appLockPin.setText(PinStore.hasAppLockPin(this)
+                ? "Change app-lock PIN" : "Set app-lock PIN");
+        appLockPin.setOnClickListener(view ->
+                showAppLockPinDialog(PinStore.hasAppLockPin(this)));
+        options.addView(appLockPin);
+
+        Button lockedApps = new Button(this);
+        lockedApps.setText("Choose locked apps…");
+        lockedApps.setOnClickListener(view -> chooseLockedApps());
+        options.addView(lockedApps);
 
         Button privateApps = new Button(this);
         privateApps.setText("Private apps (PIN)");
