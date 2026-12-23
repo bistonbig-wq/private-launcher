@@ -12,7 +12,7 @@ gradle assembleDebug
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. To update an existing installation manually, build and sign every update with the same signing key. Keep release signing keys private; a debug APK is for testing, not distribution.
 
-Every push to `main` builds a release APK, signs it with the same PKCS#12 release key, names it `private-launcher.apk`, and publishes it as a GitHub Release. The app version is `1.0.9`; release tags also include the workflow run number so repeated pushes do not overwrite a tag. Download the latest APK from the repository's **Releases** page.
+Every push to `main` builds a release APK, signs it with the same PKCS#12 release key, names it `private-launcher.apk`, and publishes it as a GitHub Release. The app version is `1.0.10`; release tags also include the workflow run number so repeated pushes do not overwrite a tag. Download the latest APK from the repository's **Releases** page.
 
 The workflow requires the repository Actions secrets `ANDROID_SIGNING_KEY` (base64-encoded PKCS#12 keystore) and `ANDROID_SIGNING_PASSWORD`. The keystore must use the alias `private-launcher`; keep it backed up securely because all updates need the same key. Builds fail rather than publishing an APK with a different signing key if either secret is missing. From a trusted computer, add the secrets without putting their values in the repository:
 

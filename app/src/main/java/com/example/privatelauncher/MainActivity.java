@@ -271,10 +271,13 @@ public class MainActivity extends Activity {
     }
 
     private void showAccessDenied(String packageName, Intent launch) {
+        getWindow().setSoftInputMode(0x10);
+        ScrollView scroll = new ScrollView(this);
         LinearLayout page = column();
-        page.setGravity(Gravity.CENTER);
-        page.setPadding(dp(28), dp(32), dp(28), dp(28));
-        page.setBackground(new GradientDrawable(
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.setPadding(dp(28), dp(52), dp(28), dp(32));
+        scroll.addView(page);
+        scroll.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[]{0xFFDCEBFA, Color.WHITE, 0xFFCFE3F7}));
 
@@ -300,8 +303,13 @@ public class MainActivity extends Activity {
         message.setPadding(0, dp(12), 0, dp(24));
         page.addView(message);
 
-        EditText pinInput = appLockPasswordField();
+        EditText pinInput = new EditText(this);
+        pinInput.setHint("Write your request…");
+        pinInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE);
         pinInput.setVisibility(View.GONE);
+        pinInput.setBackgroundColor(Color.WHITE);
+        pinInput.setPadding(dp(18), dp(16), dp(18), dp(16));
         page.addView(pinInput, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -311,7 +319,19 @@ public class MainActivity extends Activity {
         send.setTextColor(Color.WHITE);
         send.setBackground(tintedButton(0xFF1565D8));
         send.setVisibility(View.GONE);
-        page.addView(send);
+        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sendParams.setMargins(0, dp(16), 0, 0);
+        page.addView(send, sendParams);
+
+        TextView reviewed = new TextView(this);
+        reviewed.setText("✓  Your request will be reviewed.");
+        reviewed.setTextSize(16);
+        reviewed.setTextColor(0xFF1565D8);
+        reviewed.setGravity(Gravity.CENTER);
+        reviewed.setPadding(0, dp(20), 0, 0);
+        reviewed.setVisibility(View.GONE);
+        page.addView(reviewed);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.CENTER);
@@ -338,7 +358,9 @@ public class MainActivity extends Activity {
             request.setVisibility(View.GONE);
             pinInput.setVisibility(View.VISIBLE);
             send.setVisibility(View.VISIBLE);
+            reviewed.setVisibility(View.GONE);
             pinInput.requestFocus();
+            pinInput.setFocusableInTouchMode(true);
             android.view.inputmethod.InputMethodManager keyboard =
                     (android.view.inputmethod.InputMethodManager)
                             getSystemService(INPUT_METHOD_SERVICE);
@@ -347,13 +369,15 @@ public class MainActivity extends Activity {
                         android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT), 150);
             }
         });
-        send.setOnClickListener(view -> verifyAccessRequest(packageName, launch, pinInput, send));
+        send.setOnClickListener(view ->
+                verifyAccessRequest(packageName, launch, pinInput, send, reviewed));
         back.setOnClickListener(view -> showHome());
 
-        setContentView(page);
+        setContentView(scroll);
     }
 
-    private void verifyAccessRequest(String packageName, Intent launch, EditText pinInput, Button unlock) {
+    private void verifyAccessRequest(String packageName, Intent launch,
+                                     EditText pinInput, Button unlock, TextView reviewed) {
         char[] pin = pinInput.getText().toString().toCharArray();
         unlock.setEnabled(false);
         new Thread(() -> {
@@ -381,6 +405,14 @@ public class MainActivity extends Activity {
                     startActivity(launch);
                 } else {
                     unlock.setEnabled(true);
+                    pinInput.setText("");
+                    reviewed.setVisibility(View.VISIBLE);
+                    android.view.inputmethod.InputMethodManager keyboard =
+                            (android.view.inputmethod.InputMethodManager)
+                                    getSystemService(INPUT_METHOD_SERVICE);
+                    if (keyboard != null) {
+                        keyboard.hideSoftInputFromWindow(pinInput.getWindowToken(), 0);
+                    }
                 }
             });
         }).start();
