@@ -11,10 +11,13 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
+import android.graphics.Insets;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -35,6 +38,9 @@ import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
+    private static final String HIDDEN_APPS = "hidden_apps";
+    private static final String APP_PREFERENCES = "launcher";
+
     SharedPreferences p;
     ImageView bg;
     GridView grid;
@@ -324,6 +330,52 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar bar) {}
         });
         return seekBar;
+    }
+
+    static java.util.Set<String> getHiddenApps(Activity activity) {
+        java.util.Set<String> hidden = activity
+                .getSharedPreferences(APP_PREFERENCES, MODE_PRIVATE)
+                .getStringSet(HIDDEN_APPS, java.util.Collections.emptySet());
+        return new java.util.HashSet<>(hidden);
+    }
+
+    static void setHidden(Activity activity, String packageName, boolean hidden) {
+        java.util.Set<String> apps = getHiddenApps(activity);
+        if (hidden) {
+            apps.add(packageName);
+        } else {
+            apps.remove(packageName);
+        }
+        activity.getSharedPreferences(APP_PREFERENCES, MODE_PRIVATE)
+                .edit().putStringSet(HIDDEN_APPS, apps).apply();
+    }
+
+    static java.util.List<ResolveInfo> launcherApps(Activity activity) {
+        Intent query = new Intent(Intent.ACTION_MAIN);
+        query.addCategory(Intent.CATEGORY_LAUNCHER);
+        java.util.List<ResolveInfo> apps = new java.util.ArrayList<>(
+                activity.getPackageManager().queryIntentActivities(query, 0));
+        apps.removeIf(app ->
+                app.activityInfo.packageName.equals(activity.getPackageName()));
+        java.util.Collections.sort(apps, (left, right) ->
+                left.loadLabel(activity.getPackageManager()).toString()
+                        .compareToIgnoreCase(right.loadLabel(activity.getPackageManager()).toString()));
+        return apps;
+    }
+
+    static void applySystemBarInsets(View view) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            int left = view.getPaddingLeft();
+            int top = view.getPaddingTop();
+            int right = view.getPaddingRight();
+            int bottom = view.getPaddingBottom();
+            view.setOnApplyWindowInsetsListener((target, insets) -> {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                target.setPadding(left + bars.left, top + bars.top,
+                        right + bars.right, bottom + bars.bottom);
+                return insets;
+            });
+        }
     }
 
     @Override
